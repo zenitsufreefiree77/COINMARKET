@@ -10,6 +10,8 @@ import android.content.res.ColorStateList;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
 
@@ -215,105 +217,117 @@ public class MainActivity extends Activity {
         return e;
     }
 
+
     void order(String service) {
         setup("Оформление заказа");
 
-        TextView product = text("✨  "+service,21,gold);
+        TextView product = text("✨  " + service, 21, gold);
         root.addView(product);
 
-        TextView info = text(
+        root.addView(text(
             "Введите публичный username.\nПароль от аккаунта не требуется.",
-            14,gray);
-        root.addView(info);
+            14, gray
+        ));
 
-        TextView userLabel = text("USERNAME",12,gold);
-        root.addView(userLabel);
+        root.addView(text("USERNAME", 12, gold));
 
         EditText username = field("@username",
             InputType.TYPE_CLASS_TEXT);
 
-        TextView amountLabel = text("КОЛИЧЕСТВО",12,gold);
-        root.addView(amountLabel);
+        root.addView(text("КОЛИЧЕСТВО", 12, gold));
 
         EditText amount = field("Например: 100",
             InputType.TYPE_CLASS_NUMBER);
         amount.setText("1");
 
-        TextView paymentLabel = text("СПОСОБ ОПЛАТЫ",14,gold);
-        root.addView(paymentLabel);
+        root.addView(text("СПОСОБ ОПЛАТЫ", 14, gold));
 
         RadioGroup payments = new RadioGroup(this);
         payments.setOrientation(RadioGroup.VERTICAL);
-        payments.setPadding(dp(12),dp(8),dp(12),dp(8));
-        payments.setBackground(bg(panel,16));
+        payments.setPadding(dp(12), dp(8), dp(12), dp(8));
+        payments.setBackground(bg(panel, 16));
 
         RadioButton alif = new RadioButton(this);
         alif.setText("Alif");
         alif.setTextColor(white);
-        alif.setTextSize(16);
         alif.setButtonTintList(ColorStateList.valueOf(gold));
-        alif.setId(View.generateViewId());
         payments.addView(alif);
 
         RadioButton dushanbe = new RadioButton(this);
         dushanbe.setText("Dushanbe City");
         dushanbe.setTextColor(white);
-        dushanbe.setTextSize(16);
         dushanbe.setButtonTintList(ColorStateList.valueOf(gold));
-        dushanbe.setId(View.generateViewId());
         payments.addView(dushanbe);
 
         alif.setChecked(true);
         root.addView(payments);
 
-        TextView warning = text(
-            "Оплата пока находится в разработке. " +
-            "Выбор банка не означает проведение платежа.",
-            12,gray);
-        root.addView(warning);
+        root.addView(text(
+            "Платёжные интеграции ещё не подключены. " +
+            "Сохранение заявки не означает оплату или выдачу товара.",
+            12, gray
+        ));
 
-        Button submit = button("СОХРАНИТЬ ЗАЯВКУ");
-        root.addView(submit,new LinearLayout.LayoutParams(-1,dp(54)));
+        Button submit = button("СОЗДАТЬ ЗАКАЗ");
+        root.addView(submit,
+            new LinearLayout.LayoutParams(-1, dp(54)));
 
         submit.setOnClickListener(v -> {
-            String nick = username.getText().toString().trim();
-            String count = amount.getText().toString().trim();
+            String nick = username.getText().toString()
+                .trim().replace("@", "");
 
-            if(nick.isEmpty()) {
-                username.setError("Введите username");
+            String countText = amount.getText().toString().trim();
+
+            if (!nick.matches("[a-zA-Z0-9_]{5,32}")) {
+                username.setError("Проверьте Telegram username");
                 return;
             }
 
-            if(count.isEmpty() || count.equals("0")) {
+            int quantity;
+
+            try {
+                quantity = Integer.parseInt(countText);
+            } catch (Exception e) {
                 amount.setError("Введите количество");
+                return;
+            }
+
+            if (quantity < 1 || quantity > 1000000) {
+                amount.setError("Допустимо от 1 до 1000000");
                 return;
             }
 
             String bank = alif.isChecked()
                 ? "Alif" : "Dushanbe City";
 
-            String request =
-                service+" | "+nick+" | "+count+" | "+bank;
+            PurchaseManager manager = new PurchaseManager(this);
 
-            android.content.SharedPreferences prefs =
-                getSharedPreferences("coinmarket",MODE_PRIVATE);
+            String id = manager.createOrder(
+                service, nick, quantity, bank
+            );
 
-            String old = prefs.getString("orders","");
-            String updated = request + "\n" + old;
-
-            prefs.edit().putString("orders",updated).apply();
+            if (id == null) {
+                new AlertDialog.Builder(this)
+                    .setTitle("Ошибка")
+                    .setMessage("Не удалось сохранить заказ.")
+                    .setPositiveButton("OK", null)
+                    .show();
+                return;
+            }
 
             new AlertDialog.Builder(this)
-                .setTitle("Заявка сохранена")
+                .setTitle("Заказ создан")
                 .setMessage(
-                    "Услуга: "+service+
-                    "\nUsername: "+nick+
-                    "\nКоличество: "+count+
-                    "\nСпособ оплаты: "+bank+
-                    "\n\nЭто предварительная заявка. "+
-                    "Платёж ещё не выполнен.")
+                    "Товар: " + service +
+                    "\nUsername: @" + nick +
+                    "\nКоличество: " + quantity +
+                    "\nОплата: " + bank +
+                    "\nНомер заказа:\n" + id +
+                    "\n\nСтатус: Ожидает оплаты." +
+                    "\nОплата и выдача пока не выполнены."
+                )
                 .setPositiveButton("Отлично",
-                    (dialog,which) -> home())
+                    (dialog, which) -> home())
                 .show();
         });
 
@@ -323,23 +337,47 @@ public class MainActivity extends Activity {
     }
 
     void history() {
-        setup("Мои заявки");
+        setup("Мои заказы");
 
-        String orders = getSharedPreferences(
-            "coinmarket",MODE_PRIVATE).getString("orders","");
+        PurchaseManager manager = new PurchaseManager(this);
+        JSONArray orders = manager.getOrders();
 
-        if(orders.isEmpty()) {
+        if (orders.length() == 0) {
             TextView empty = text(
-                "📦\n\nУ вас пока нет заявок.\nВыберите услугу в каталоге.",
-                16,gray);
+                "📦\n\nУ вас пока нет заказов.",
+                16, gray
+            );
             empty.setGravity(Gravity.CENTER);
             root.addView(empty);
         } else {
-            String[] list = orders.split("\n");
-            for(String item:list) {
-                TextView card = text("📦  "+item,14,white);
-                card.setBackground(bg(panel,15));
-                root.addView(card);
+            for (int i = orders.length() - 1; i >= 0; i--) {
+                JSONObject order = orders.optJSONObject(i);
+
+                if (order == null) continue;
+
+                String id = order.optString("id", "");
+                String product = order.optString("product", "");
+                String nick = order.optString("username", "");
+                int quantity = order.optInt("quantity", 0);
+                String payment = order.optString("payment", "");
+                String status = order.optString("status", "UNKNOWN");
+
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setPadding(dp(14), dp(12), dp(14), dp(12));
+                card.setBackground(bg(panel, 16));
+
+                card.addView(text("📦 " + product, 17, gold));
+                card.addView(text("Username: @" + nick, 13, white));
+                card.addView(text("Количество: " + quantity, 13, white));
+                card.addView(text("Оплата: " + payment, 13, gray));
+                card.addView(text("Статус: " + status, 13, gold));
+                card.addView(text("ID: " + id, 10, gray));
+
+                LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(-1, -2);
+                params.setMargins(0, 0, 0, dp(10));
+                root.addView(card, params);
             }
         }
 
